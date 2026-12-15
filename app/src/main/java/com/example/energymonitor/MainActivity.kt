@@ -1,4 +1,3 @@
-
 package com.example.energymonitor
 
 import android.os.Bundle
@@ -33,6 +32,7 @@ import com.example.energymonitor.network.MockAuthRepository
 import com.example.energymonitor.network.NetworkResult
 import com.example.energymonitor.network.RetrofitClient
 import com.example.energymonitor.network.TokenStorage
+import com.example.energymonitor.ui.EnergyFacilitiesScreen
 import com.example.energymonitor.ui.theme.EnergyMonitorTheme
 import com.example.energymonitor.viewmodel.EnergyViewModel
 
@@ -43,7 +43,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             EnergyMonitorTheme {
-
                 val context = LocalContext.current
 
                 val database = remember {
@@ -74,17 +73,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Фабрика створення ViewModel
 class EnergyViewModelFactory(
     private val repository: EnergyRepository,
     private val authRepository: MockAuthRepository
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(
-        modelClass: Class<T>
-    ): T {
-
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(EnergyViewModel::class.java)) {
             return EnergyViewModel(
                 repository,
@@ -92,13 +87,10 @@ class EnergyViewModelFactory(
             ) as T
         }
 
-        throw IllegalArgumentException(
-            "Unknown ViewModel class"
-        )
+        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
 
-// Навігація між екранами
 @Composable
 fun AppNavigation(viewModel: EnergyViewModel) {
 
@@ -107,22 +99,18 @@ fun AppNavigation(viewModel: EnergyViewModel) {
     val measurements by viewModel.measurements.collectAsState()
     val remoteState by viewModel.remoteState.collectAsState()
     val authError by viewModel.authError.collectAsState()
+    val facilities by viewModel.facilities.collectAsState()
 
     NavHost(
         navController = navController,
         startDestination = "login"
     ) {
 
-        // Екран входу
         composable("login") {
-
             LoginScreen(
                 authError = authError,
-
                 onLogin = { email, password ->
-
                     if (viewModel.login(email, password)) {
-
                         navController.navigate("dashboard") {
                             popUpTo("login") {
                                 inclusive = true
@@ -130,25 +118,19 @@ fun AppNavigation(viewModel: EnergyViewModel) {
                         }
                     }
                 },
-
                 onRegister = {
                     navController.navigate("register")
                 }
             )
         }
 
-        // Екран реєстрації
         composable("register") {
-
             RegisterScreen(
                 onBack = {
                     navController.popBackStack()
                 },
-
                 onRegisterSuccess = { email, password ->
-
                     if (viewModel.login(email, password)) {
-
                         navController.navigate("dashboard") {
                             popUpTo("login") {
                                 inclusive = true
@@ -159,30 +141,25 @@ fun AppNavigation(viewModel: EnergyViewModel) {
             )
         }
 
-        // Головна панель
         composable("dashboard") {
-
             DashboardScreen(
                 measurements = measurements,
                 remoteState = remoteState,
-
                 onRefreshRemote = {
                     viewModel.refreshRemoteData()
                 },
-
                 onAdd = {
                     navController.navigate("measurement/-1")
                 },
-
                 onEdit = { id ->
                     navController.navigate("measurement/$id")
                 },
-
                 onDelete = viewModel::deleteMeasurement,
-
+                onOpenFacilities = {
+                    navController.navigate("facilities")
+                },
                 onLogout = {
                     viewModel.logout()
-
                     navController.navigate("login") {
                         popUpTo("dashboard") {
                             inclusive = true
@@ -192,7 +169,18 @@ fun AppNavigation(viewModel: EnergyViewModel) {
             )
         }
 
-        // Форма додавання або редагування
+        composable("facilities") {
+            EnergyFacilitiesScreen(
+                facilities = facilities,
+                onQueryChange = viewModel::setFacilityQuery,
+                onTypeChange = viewModel::setFacilityType,
+                onSortChange = viewModel::setFacilitySort,
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
         composable(
             route = "measurement/{measurementId}",
             arguments = listOf(
@@ -210,23 +198,17 @@ fun AppNavigation(viewModel: EnergyViewModel) {
 
             MeasurementFormScreen(
                 measurement = existing,
-
                 onBack = {
                     navController.popBackStack()
                 },
-
                 onSave = { voltage, current, hours ->
-
                     if (existing == null) {
-
                         viewModel.addMeasurement(
                             voltage,
                             current,
                             hours
                         )
-
                     } else {
-
                         viewModel.updateMeasurement(
                             existing.id,
                             voltage,
@@ -242,7 +224,6 @@ fun AppNavigation(viewModel: EnergyViewModel) {
     }
 }
 
-// Екран входу
 @Composable
 fun LoginScreen(
     authError: String?,
@@ -259,7 +240,6 @@ fun LoginScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
-
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -315,7 +295,6 @@ fun LoginScreen(
 
         Button(
             onClick = {
-
                 error = when {
                     !email.contains("@") ->
                         "Введіть коректну електронну пошту"
@@ -341,7 +320,6 @@ fun LoginScreen(
     }
 }
 
-// Екран реєстрації
 @Composable
 fun RegisterScreen(
     onBack: () -> Unit,
@@ -359,7 +337,6 @@ fun RegisterScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
-
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -411,7 +388,6 @@ fun RegisterScreen(
 
         Button(
             onClick = {
-
                 error = when {
                     name.isBlank() ->
                         "Введіть ім'я"
@@ -443,7 +419,6 @@ fun RegisterScreen(
     }
 }
 
-// Головна панель моніторингу
 @Composable
 fun DashboardScreen(
     measurements: List<EnergyMeasurement>,
@@ -452,6 +427,7 @@ fun DashboardScreen(
     onAdd: () -> Unit,
     onEdit: (Int) -> Unit,
     onDelete: (EnergyMeasurement) -> Unit,
+    onOpenFacilities: () -> Unit,
     onLogout: () -> Unit
 ) {
 
@@ -524,7 +500,15 @@ fun DashboardScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Блок демонстрації REST API та JSON
+        Button(
+            onClick = onOpenFacilities,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Енергетичні об’єкти: мапа, пошук і фільтри")
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         Card(
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -549,11 +533,8 @@ fun DashboardScreen(
 
                     is NetworkResult.Success -> {
                         Text("REST-запит виконано успішно.")
-
                         Text("ID запису: ${state.data.id}")
-
                         Text("Заголовок: ${state.data.title}")
-
                         Text(
                             "Отримано JSON через Retrofit та Gson. " +
                                     "Це тестові дані, а не показники лічильника."
@@ -604,7 +585,6 @@ fun DashboardScreen(
         }
 
         measurements.forEach { measurement ->
-
             MeasurementItem(
                 measurement = measurement,
                 onEdit = {
@@ -618,7 +598,6 @@ fun DashboardScreen(
     }
 }
 
-// Картка показника
 @Composable
 fun MetricCard(
     title: String,
@@ -647,7 +626,6 @@ fun MetricCard(
     }
 }
 
-// Елемент історії вимірювань
 @Composable
 fun MeasurementItem(
     measurement: EnergyMeasurement,
@@ -696,7 +674,6 @@ fun MeasurementItem(
     }
 }
 
-// Форма додавання та редагування вимірювань
 @Composable
 fun MeasurementFormScreen(
     measurement: EnergyMeasurement?,
@@ -738,7 +715,6 @@ fun MeasurementFormScreen(
                 "Нове вимірювання"
             else
                 "Редагування вимірювання",
-
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )

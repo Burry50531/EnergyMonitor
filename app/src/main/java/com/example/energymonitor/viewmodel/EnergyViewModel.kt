@@ -1,16 +1,19 @@
-
 package com.example.energymonitor.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.energymonitor.data.EnergyMeasurement
 import com.example.energymonitor.data.EnergyRepository
+import com.example.energymonitor.data.EnergyFacility
+import com.example.energymonitor.data.FacilitySort
+import com.example.energymonitor.data.demoEnergyFacilities
 import com.example.energymonitor.network.DemoPostDto
 import com.example.energymonitor.network.MockAuthRepository
 import com.example.energymonitor.network.NetworkResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -19,6 +22,7 @@ class EnergyViewModel(
     private val authRepository: MockAuthRepository
 ) : ViewModel() {
 
+    // Потік вимірювань із Room
     val measurements = repository.allMeasurements.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -33,13 +37,64 @@ class EnergyViewModel(
 
     val isAuthenticated = _isAuthenticated.asStateFlow()
 
-
     private val _remoteState =
         MutableStateFlow<NetworkResult<DemoPostDto>?>(null)
 
     val remoteState = _remoteState.asStateFlow()
 
-    // Авторизація користувача
+    // Стан пошуку, фільтрації та сортування енергетичних об'єктів
+    private val facilityQuery = MutableStateFlow("")
+    private val facilityType = MutableStateFlow("Усі типи")
+    private val facilitySort = MutableStateFlow(FacilitySort.NAME)
+
+    // Об'єднання потоків через combine
+    val facilities = combine(
+        facilityQuery,
+        facilityType,
+        facilitySort
+    ) { query, type, sort ->
+
+        demoEnergyFacilities
+            .filter {
+                it.name.contains(query, ignoreCase = true) ||
+                        it.address.contains(query, ignoreCase = true)
+            }
+            .filter {
+                type == "Усі типи" || it.type == type
+            }
+            .let { items ->
+                when (sort) {
+                    FacilitySort.NAME ->
+                        items.sortedBy { it.name }
+
+                    FacilitySort.POWER ->
+                        items.sortedByDescending { it.powerKw }
+
+                    FacilitySort.CONSUMPTION ->
+                        items.sortedByDescending {
+                            it.dailyConsumptionKwh
+                        }
+                }
+            }
+
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = demoEnergyFacilities
+    )
+
+    fun setFacilityQuery(value: String) {
+        facilityQuery.value = value
+    }
+
+    fun setFacilityType(value: String) {
+        facilityType.value = value
+    }
+
+    fun setFacilitySort(value: FacilitySort) {
+        facilitySort.value = value
+    }
+
     fun login(email: String, password: String): Boolean {
         return authRepository.login(email, password).fold(
             onSuccess = {
@@ -63,7 +118,6 @@ class EnergyViewModel(
         _remoteState.value = null
     }
 
-    // Очищення помилки авторизації
     fun clearAuthError() {
         _authError.value = null
     }
@@ -72,13 +126,12 @@ class EnergyViewModel(
     fun refreshRemoteData() {
         viewModelScope.launch {
             _remoteState.value = null
-
             _remoteState.value =
                 repository.fetchRemoteDemoData()
         }
     }
 
-    // Додавання нового вимірювання
+    // Додавання вимірювання
     fun addMeasurement(
         voltage: Double,
         current: Double,
@@ -100,7 +153,6 @@ class EnergyViewModel(
         }
     }
 
-    // Редагування вимірювання
     fun updateMeasurement(
         id: Int,
         voltage: Double,
@@ -124,7 +176,6 @@ class EnergyViewModel(
         }
     }
 
-    // Видалення вимірювання
     fun deleteMeasurement(
         measurement: EnergyMeasurement
     ) {
