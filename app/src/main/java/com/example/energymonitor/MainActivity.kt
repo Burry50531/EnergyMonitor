@@ -4,25 +4,31 @@ package com.example.energymonitor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.energymonitor.data.EnergyDatabase
+import com.example.energymonitor.data.EnergyMeasurement
+import com.example.energymonitor.data.EnergyRepository
 import com.example.energymonitor.ui.theme.EnergyMonitorTheme
-import kotlin.math.roundToInt
+import com.example.energymonitor.viewmodel.EnergyViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,30 +36,129 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             EnergyMonitorTheme {
-                AppNavigation()
+                val context = LocalContext.current
+
+                val database = remember {
+                    EnergyDatabase.getDatabase(context)
+                }
+
+                val factory = remember {
+                    EnergyViewModelFactory(
+                        EnergyRepository(database.energyMeasurementDao())
+                    )
+                }
+
+                val energyViewModel: EnergyViewModel = viewModel(
+                    factory = factory
+                )
+
+                AppNavigation(energyViewModel)
             }
         }
     }
 }
 
+class EnergyViewModelFactory(
+    private val repository: EnergyRepository
+) : ViewModelProvider.Factory {
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(
+        modelClass: Class<T>
+    ): T {
+        if (modelClass.isAssignableFrom(EnergyViewModel::class.java)) {
+            return EnergyViewModel(repository) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class")
+    }
+}
+
 @Composable
-fun AppNavigation() {
-    var currentScreen by remember { mutableStateOf("login") }
+fun AppNavigation(viewModel: EnergyViewModel) {
+    val navController = rememberNavController()
 
-    when (currentScreen) {
-        "login" -> LoginScreen(
-            onLogin = { currentScreen = "dashboard" },
-            onRegister = { currentScreen = "register" }
-        )
+    val measurements by viewModel.measurements.collectAsState()
 
-        "register" -> RegisterScreen(
-            onRegisterSuccess = { currentScreen = "dashboard" },
-            onBack = { currentScreen = "login" }
-        )
+    NavHost(
+        navController = navController,
+        startDestination = "login"
+    ) {
+        composable("login") {
+            LoginScreen(
+                onLogin = {
+                    navController.navigate("dashboard") {
+                        popUpTo("login") { inclusive = true }
+                    }
+                },
+                onRegister = {
+                    navController.navigate("register")
+                }
+            )
+        }
 
-        "dashboard" -> EnergyMonitorScreen(
-            onLogout = { currentScreen = "login" }
-        )
+        composable("register") {
+            RegisterScreen(
+                onBack = { navController.popBackStack() },
+                onRegisterSuccess = {
+                    navController.navigate("dashboard") {
+                        popUpTo("login") { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable("dashboard") {
+            DashboardScreen(
+                measurements = measurements,
+                onAdd = {
+                    navController.navigate("measurement/-1")
+                },
+                onEdit = { id ->
+                    navController.navigate("measurement/$id")
+                },
+                onDelete = viewModel::deleteMeasurement,
+                onLogout = {
+                    navController.navigate("login") {
+                        popUpTo("dashboard") { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = "measurement/{measurementId}",
+            arguments = listOf(
+                navArgument("measurementId") {
+                    type = NavType.IntType
+                }
+            )
+        ) { entry ->
+            val id = entry.arguments?.getInt("measurementId") ?: -1
+            val existing = measurements.firstOrNull { it.id == id }
+
+            MeasurementFormScreen(
+                measurement = existing,
+                onBack = { navController.popBackStack() },
+                onSave = { voltage, current, hours ->
+                    if (existing == null) {
+                        viewModel.addMeasurement(
+                            voltage,
+                            current,
+                            hours
+                        )
+                    } else {
+                        viewModel.updateMeasurement(
+                            existing.id,
+                            voltage,
+                            current,
+                            hours
+                        )
+                    }
+
+                    navController.popBackStack()
+                }
+            )
+        }
     }
 }
 
@@ -66,107 +171,83 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_energy),
-                contentDescription = "Energy Monitor",
-                modifier = Modifier.size(80.dp)
-            )
+        Text(
+            "Energy Monitor",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold
+        )
 
-            Spacer(modifier = Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
+        Text("Система моніторингу енергоспоживання")
+
+        Spacer(Modifier.height(28.dp))
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Електронна пошта") },
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Email
+            ),
+            singleLine = true
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Пароль") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        if (error.isNotEmpty()) {
             Text(
-                text = "Energy Monitor",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                error,
+                color = MaterialTheme.colorScheme.error
             )
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
+        Spacer(Modifier.height(20.dp))
 
-            Text("Увійдіть у свій обліковий запис")
+        Button(
+            onClick = {
+                error = when {
+                    !email.contains("@") ->
+                        "Введіть коректну електронну пошту"
+                    password.length < 6 ->
+                        "Пароль повинен містити мінімум 6 символів"
+                    else -> ""
+                }
 
-            Spacer(modifier = Modifier.height(32.dp))
+                if (error.isEmpty()) onLogin()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Увійти")
+        }
 
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Електронна пошта") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email
-                )
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Пароль") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-
-            if (error.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = {
-                    error = when {
-                        !email.contains("@") || !email.contains(".") ->
-                            "Введіть коректну електронну пошту"
-
-                        password.length < 6 ->
-                            "Пароль повинен містити мінімум 6 символів"
-
-                        else -> ""
-                    }
-
-                    if (error.isEmpty()) {
-                        onLogin()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text("Увійти")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            TextButton(onClick = onRegister) {
-                Text("Ще не маєте акаунта? Зареєструватися")
-            }
+        TextButton(onClick = onRegister) {
+            Text("Зареєструватися")
         }
     }
 }
 
 @Composable
 fun RegisterScreen(
-    onRegisterSuccess: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRegisterSuccess: () -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -174,293 +255,173 @@ fun RegisterScreen(
     var confirmPassword by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        Text(
+            "Реєстрація",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Ім'я користувача") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Електронна пошта") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Пароль") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = { confirmPassword = it },
+            label = { Text("Підтвердження пароля") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (error.isNotEmpty()) {
+            Text(error, color = MaterialTheme.colorScheme.error)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Button(
+            onClick = {
+                error = when {
+                    name.isBlank() -> "Введіть ім'я"
+                    !email.contains("@") -> "Некоректна електронна пошта"
+                    password.length < 6 -> "Мінімум 6 символів у паролі"
+                    password != confirmPassword -> "Паролі не збігаються"
+                    else -> ""
+                }
+
+                if (error.isEmpty()) onRegisterSuccess()
+            },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_energy),
-                contentDescription = "Energy Monitor",
-                modifier = Modifier.size(64.dp)
-            )
+            Text("Зареєструватися")
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Реєстрація",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Ім'я користувача") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Електронна пошта") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email
-                )
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Пароль") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = confirmPassword,
-                onValueChange = { confirmPassword = it },
-                label = { Text("Підтвердження пароля") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-
-            if (error.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Button(
-                onClick = {
-                    error = when {
-                        name.isBlank() ->
-                            "Введіть ім'я користувача"
-
-                        !email.contains("@") || !email.contains(".") ->
-                            "Введіть коректну електронну пошту"
-
-                        password.length < 6 ->
-                            "Пароль повинен містити мінімум 6 символів"
-
-                        password != confirmPassword ->
-                            "Паролі не збігаються"
-
-                        else -> ""
-                    }
-
-                    if (error.isEmpty()) {
-                        onRegisterSuccess()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text("Зареєструватися")
-            }
-
-            TextButton(onClick = onBack) {
-                Text("Повернутися до входу")
-            }
+        TextButton(onClick = onBack) {
+            Text("Повернутися до входу")
         }
     }
 }
 
 @Composable
-fun EnergyMonitorScreen(
+fun DashboardScreen(
+    measurements: List<EnergyMeasurement>,
+    onAdd: () -> Unit,
+    onEdit: (Int) -> Unit,
+    onDelete: (EnergyMeasurement) -> Unit,
     onLogout: () -> Unit
 ) {
-    var consumption by remember { mutableFloatStateOf(125.0f) }
-    var voltage by remember { mutableFloatStateOf(220.0f) }
-    var current by remember { mutableFloatStateOf(5.0f) }
-    var power by remember { mutableFloatStateOf(1100.0f) }
+    val totalEnergy = measurements.sumOf { it.energyKwh }
+    val latest = measurements.firstOrNull()
 
-    val history = remember {
-        mutableStateListOf(125.0f)
-    }
-
-    val animatedConsumption by animateFloatAsState(
-        targetValue = consumption,
-        animationSpec = tween(800),
-        label = "consumption"
-    )
-
-    val animatedVoltage by animateFloatAsState(
-        targetValue = voltage,
-        animationSpec = tween(800),
-        label = "voltage"
-    )
-
-    val animatedCurrent by animateFloatAsState(
-        targetValue = current,
-        animationSpec = tween(800),
-        label = "current"
-    )
-
-    val animatedPower by animateFloatAsState(
-        targetValue = power,
-        animationSpec = tween(800),
-        label = "power"
-    )
-
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Energy Monitor",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                TextButton(onClick = onLogout) {
-                    Text("Вийти")
-                }
-            }
-
-            Image(
-                painter = painterResource(R.drawable.ic_energy),
-                contentDescription = "Energy Monitor",
-                modifier = Modifier.size(52.dp)
-            )
-
-            Text("Система моніторингу енергоспоживання")
-
-            Spacer(modifier = Modifier.height(24.dp))
-
             Text(
-                text = "ПОКАЗНИКИ ЕНЕРГОСПОЖИВАННЯ",
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelLarge
+                "Energy Monitor",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            MetricCard(
-                "Енергоспоживання",
-                "${"%.2f".format(animatedConsumption)} кВт·год",
-                "Спожита електроенергія"
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            MetricCard(
-                "Поточна потужність",
-                "${animatedPower.roundToInt()} Вт",
-                "Активна потужність"
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            MetricCard(
-                "Напруга мережі",
-                "${animatedVoltage.roundToInt()} В",
-                "Електрична напруга"
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            MetricCard(
-                "Сила струму",
-                "${"%.2f".format(animatedCurrent)} А",
-                "Струм електричного кола"
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Button(
-                onClick = {
-                    voltage = (215..235).random().toFloat()
-                    power = (500..2500).random().toFloat()
-
-                    current = EnergyCalculator.calculateCurrent(
-                        power = power.toDouble(),
-                        voltage = voltage.toDouble()
-                    ).toFloat()
-
-                    power = EnergyCalculator.calculatePower(
-                        voltage = voltage.toDouble(),
-                        current = current.toDouble()
-                    ).toFloat()
-
-                    consumption += EnergyCalculator.calculateEnergy(
-                        power = power.toDouble(),
-                        hours = 1.0
-                    ).toFloat()
-
-                    history.add(consumption)
-
-                    if (history.size > 10) {
-                        history.removeAt(0)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("Оновити показники")
+            TextButton(onClick = onLogout) {
+                Text("Вийти")
             }
+        }
 
-            Spacer(modifier = Modifier.height(24.dp))
+        Text("Система моніторингу енергоспоживання")
 
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            "ПОКАЗНИКИ ЕНЕРГОСПОЖИВАННЯ",
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        MetricCard(
+            "Загальне споживання",
+            "%.3f кВт·год".format(totalEnergy)
+        )
+
+        MetricCard(
+            "Остання потужність",
+            latest?.let { "%.2f Вт".format(it.power) } ?: "—"
+        )
+
+        MetricCard(
+            "Напруга мережі",
+            latest?.let { "%.2f В".format(it.voltage) } ?: "—"
+        )
+
+        MetricCard(
+            "Сила струму",
+            latest?.let { "%.2f А".format(it.current) } ?: "—"
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        Button(
+            onClick = onAdd,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Додати вимірювання")
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            "ІСТОРІЯ ВИМІРЮВАНЬ",
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        if (measurements.isEmpty()) {
             Text(
-                text = "ІСТОРІЯ ЕНЕРГОСПОЖИВАННЯ",
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium
+                "Поки що немає збережених вимірювань.",
+                modifier = Modifier.padding(vertical = 16.dp)
             )
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            history.reversed().forEachIndexed { index, value ->
-                HistoryItem(
-                    number = history.size - index,
-                    value = value
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
+        measurements.forEach { measurement ->
+            MeasurementItem(
+                measurement = measurement,
+                onEdit = { onEdit(measurement.id) },
+                onDelete = { onDelete(measurement) }
+            )
         }
     }
 }
@@ -468,70 +429,178 @@ fun EnergyMonitorScreen(
 @Composable
 fun MetricCard(
     title: String,
-    value: String,
-    description: String
+    value: String
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title)
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary
+                value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }
 }
 
 @Composable
-fun HistoryItem(
-    number: Int,
-    value: Float
+fun MeasurementItem(
+    measurement: EnergyMeasurement,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+            .padding(vertical = 5.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Вимірювання №$number")
-
+        Column(Modifier.padding(14.dp)) {
             Text(
-                text = "${"%.2f".format(value)} кВт·год",
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                "Вимірювання №${measurement.id}",
+                fontWeight = FontWeight.Bold
             )
+
+            Text("Напруга: %.2f В".format(measurement.voltage))
+            Text("Струм: %.2f А".format(measurement.current))
+            Text("Потужність: %.2f Вт".format(measurement.power))
+            Text("Тривалість: %.2f год".format(measurement.hours))
+            Text("Енергія: %.3f кВт·год".format(measurement.energyKwh))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onEdit) {
+                    Text("Редагувати")
+                }
+
+                TextButton(onClick = onDelete) {
+                    Text(
+                        "Видалити",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MeasurementFormScreen(
+    measurement: EnergyMeasurement?,
+    onBack: () -> Unit,
+    onSave: (Double, Double, Double) -> Unit
+) {
+    var voltage by remember(measurement?.id) {
+        mutableStateOf(measurement?.voltage?.toString() ?: "")
+    }
+
+    var current by remember(measurement?.id) {
+        mutableStateOf(measurement?.current?.toString() ?: "")
+    }
+
+    var hours by remember(measurement?.id) {
+        mutableStateOf(measurement?.hours?.toString() ?: "")
+    }
+
+    var error by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+    ) {
+        Text(
+            if (measurement == null) "Нове вимірювання"
+            else "Редагування вимірювання",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        OutlinedTextField(
+            value = voltage,
+            onValueChange = { voltage = it },
+            label = { Text("Напруга (В)") },
+            supportingText = { Text("Допустиме значення: від 1 до 1000 В") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = current,
+            onValueChange = { current = it },
+            label = { Text("Сила струму (А)") },
+            supportingText = { Text("Допустиме значення: від 0,01 до 100 А") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = hours,
+            onValueChange = { hours = it },
+            label = { Text("Тривалість (год)") },
+            supportingText = { Text("Допустиме значення: від 0,01 до 24 год") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (error.isNotEmpty()) {
+            Text(
+                error,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Button(
+            onClick = {
+                val v = voltage.replace(',', '.').toDoubleOrNull()
+                val c = current.replace(',', '.').toDoubleOrNull()
+                val h = hours.replace(',', '.').toDoubleOrNull()
+
+                error = when {
+                    v == null || v !in 1.0..1000.0 ->
+                        "Введіть коректну напругу від 1 до 1000 В"
+
+                    c == null || c !in 0.01..100.0 ->
+                        "Введіть коректний струм від 0,01 до 100 А"
+
+                    h == null || h !in 0.01..24.0 ->
+                        "Введіть тривалість від 0,01 до 24 год"
+
+                    else -> ""
+                }
+
+                if (error.isEmpty()) {
+                    onSave(v!!, c!!, h!!)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Зберегти вимірювання")
+        }
+
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
+            Text("Назад")
         }
     }
 }
