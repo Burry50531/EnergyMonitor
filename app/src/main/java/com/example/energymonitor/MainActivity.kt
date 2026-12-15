@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,28 +15,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+
 import com.example.energymonitor.data.EnergyDatabase
 import com.example.energymonitor.data.EnergyMeasurement
 import com.example.energymonitor.data.EnergyRepository
+import com.example.energymonitor.datasource.EnergyRemoteDataSource
+import com.example.energymonitor.network.MockAuthRepository
+import com.example.energymonitor.network.NetworkResult
+import com.example.energymonitor.network.RetrofitClient
+import com.example.energymonitor.network.TokenStorage
 import com.example.energymonitor.ui.theme.EnergyMonitorTheme
 import com.example.energymonitor.viewmodel.EnergyViewModel
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         setContent {
             EnergyMonitorTheme {
+
                 val context = LocalContext.current
 
                 val database = remember {
@@ -44,7 +52,15 @@ class MainActivity : ComponentActivity() {
 
                 val factory = remember {
                     EnergyViewModelFactory(
-                        EnergyRepository(database.energyMeasurementDao())
+                        repository = EnergyRepository(
+                            dao = database.energyMeasurementDao(),
+                            remoteDataSource = EnergyRemoteDataSource(
+                                RetrofitClient.create(context)
+                            )
+                        ),
+                        authRepository = MockAuthRepository(
+                            TokenStorage(context)
+                        )
                     )
                 }
 
@@ -58,73 +74,125 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Фабрика створення ViewModel
 class EnergyViewModelFactory(
-    private val repository: EnergyRepository
+    private val repository: EnergyRepository,
+    private val authRepository: MockAuthRepository
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(
         modelClass: Class<T>
     ): T {
+
         if (modelClass.isAssignableFrom(EnergyViewModel::class.java)) {
-            return EnergyViewModel(repository) as T
+            return EnergyViewModel(
+                repository,
+                authRepository
+            ) as T
         }
-        throw IllegalArgumentException("Unknown ViewModel class")
+
+        throw IllegalArgumentException(
+            "Unknown ViewModel class"
+        )
     }
 }
 
+// Навігація між екранами
 @Composable
 fun AppNavigation(viewModel: EnergyViewModel) {
+
     val navController = rememberNavController()
 
     val measurements by viewModel.measurements.collectAsState()
+    val remoteState by viewModel.remoteState.collectAsState()
+    val authError by viewModel.authError.collectAsState()
 
     NavHost(
         navController = navController,
         startDestination = "login"
     ) {
+
+        // Екран входу
         composable("login") {
+
             LoginScreen(
-                onLogin = {
-                    navController.navigate("dashboard") {
-                        popUpTo("login") { inclusive = true }
+                authError = authError,
+
+                onLogin = { email, password ->
+
+                    if (viewModel.login(email, password)) {
+
+                        navController.navigate("dashboard") {
+                            popUpTo("login") {
+                                inclusive = true
+                            }
+                        }
                     }
                 },
+
                 onRegister = {
                     navController.navigate("register")
                 }
             )
         }
 
+        // Екран реєстрації
         composable("register") {
+
             RegisterScreen(
-                onBack = { navController.popBackStack() },
-                onRegisterSuccess = {
-                    navController.navigate("dashboard") {
-                        popUpTo("login") { inclusive = true }
+                onBack = {
+                    navController.popBackStack()
+                },
+
+                onRegisterSuccess = { email, password ->
+
+                    if (viewModel.login(email, password)) {
+
+                        navController.navigate("dashboard") {
+                            popUpTo("login") {
+                                inclusive = true
+                            }
+                        }
                     }
                 }
             )
         }
 
+        // Головна панель
         composable("dashboard") {
+
             DashboardScreen(
                 measurements = measurements,
+                remoteState = remoteState,
+
+                onRefreshRemote = {
+                    viewModel.refreshRemoteData()
+                },
+
                 onAdd = {
                     navController.navigate("measurement/-1")
                 },
+
                 onEdit = { id ->
                     navController.navigate("measurement/$id")
                 },
+
                 onDelete = viewModel::deleteMeasurement,
+
                 onLogout = {
+                    viewModel.logout()
+
                     navController.navigate("login") {
-                        popUpTo("dashboard") { inclusive = true }
+                        popUpTo("dashboard") {
+                            inclusive = true
+                        }
                     }
                 }
             )
         }
 
+        // Форма додавання або редагування
         composable(
             route = "measurement/{measurementId}",
             arguments = listOf(
@@ -133,20 +201,32 @@ fun AppNavigation(viewModel: EnergyViewModel) {
                 }
             )
         ) { entry ->
+
             val id = entry.arguments?.getInt("measurementId") ?: -1
-            val existing = measurements.firstOrNull { it.id == id }
+
+            val existing = measurements.firstOrNull {
+                it.id == id
+            }
 
             MeasurementFormScreen(
                 measurement = existing,
-                onBack = { navController.popBackStack() },
+
+                onBack = {
+                    navController.popBackStack()
+                },
+
                 onSave = { voltage, current, hours ->
+
                     if (existing == null) {
+
                         viewModel.addMeasurement(
                             voltage,
                             current,
                             hours
                         )
+
                     } else {
+
                         viewModel.updateMeasurement(
                             existing.id,
                             voltage,
@@ -162,11 +242,14 @@ fun AppNavigation(viewModel: EnergyViewModel) {
     }
 }
 
+// Екран входу
 @Composable
 fun LoginScreen(
-    onLogin: () -> Unit,
+    authError: String?,
+    onLogin: (String, String) -> Unit,
     onRegister: () -> Unit
 ) {
+
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -176,9 +259,11 @@ fun LoginScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
+
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+
         Text(
             "Energy Monitor",
             style = MaterialTheme.typography.headlineLarge,
@@ -209,12 +294,19 @@ fun LoginScreen(
             onValueChange = { password = it },
             label = { Text("Пароль") },
             modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password
+            ),
             singleLine = true
         )
 
-        if (error.isNotEmpty()) {
+        val displayedError = error.ifEmpty {
+            authError.orEmpty()
+        }
+
+        if (displayedError.isNotEmpty()) {
             Text(
-                error,
+                displayedError,
                 color = MaterialTheme.colorScheme.error
             )
         }
@@ -223,15 +315,20 @@ fun LoginScreen(
 
         Button(
             onClick = {
+
                 error = when {
                     !email.contains("@") ->
                         "Введіть коректну електронну пошту"
+
                     password.length < 6 ->
                         "Пароль повинен містити мінімум 6 символів"
+
                     else -> ""
                 }
 
-                if (error.isEmpty()) onLogin()
+                if (error.isEmpty()) {
+                    onLogin(email.trim(), password)
+                }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -244,11 +341,13 @@ fun LoginScreen(
     }
 }
 
+// Екран реєстрації
 @Composable
 fun RegisterScreen(
     onBack: () -> Unit,
-    onRegisterSuccess: () -> Unit
+    onRegisterSuccess: (String, String) -> Unit
 ) {
+
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -260,9 +359,11 @@ fun RegisterScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
+
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+
         Text(
             "Реєстрація",
             style = MaterialTheme.typography.headlineLarge,
@@ -300,22 +401,36 @@ fun RegisterScreen(
         )
 
         if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error)
+            Text(
+                error,
+                color = MaterialTheme.colorScheme.error
+            )
         }
 
         Spacer(Modifier.height(16.dp))
 
         Button(
             onClick = {
+
                 error = when {
-                    name.isBlank() -> "Введіть ім'я"
-                    !email.contains("@") -> "Некоректна електронна пошта"
-                    password.length < 6 -> "Мінімум 6 символів у паролі"
-                    password != confirmPassword -> "Паролі не збігаються"
+                    name.isBlank() ->
+                        "Введіть ім'я"
+
+                    !email.contains("@") ->
+                        "Некоректна електронна пошта"
+
+                    password.length < 6 ->
+                        "Мінімум 6 символів у паролі"
+
+                    password != confirmPassword ->
+                        "Паролі не збігаються"
+
                     else -> ""
                 }
 
-                if (error.isEmpty()) onRegisterSuccess()
+                if (error.isEmpty()) {
+                    onRegisterSuccess(email.trim(), password)
+                }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -328,15 +443,22 @@ fun RegisterScreen(
     }
 }
 
+// Головна панель моніторингу
 @Composable
 fun DashboardScreen(
     measurements: List<EnergyMeasurement>,
+    remoteState: NetworkResult<com.example.energymonitor.network.DemoPostDto>?,
+    onRefreshRemote: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (Int) -> Unit,
     onDelete: (EnergyMeasurement) -> Unit,
     onLogout: () -> Unit
 ) {
-    val totalEnergy = measurements.sumOf { it.energyKwh }
+
+    val totalEnergy = measurements.sumOf {
+        it.energyKwh
+    }
+
     val latest = measurements.firstOrNull()
 
     Column(
@@ -345,11 +467,13 @@ fun DashboardScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+
             Text(
                 "Energy Monitor",
                 style = MaterialTheme.typography.headlineMedium,
@@ -379,18 +503,81 @@ fun DashboardScreen(
 
         MetricCard(
             "Остання потужність",
-            latest?.let { "%.2f Вт".format(it.power) } ?: "—"
+            latest?.let {
+                "%.2f Вт".format(it.power)
+            } ?: "—"
         )
 
         MetricCard(
             "Напруга мережі",
-            latest?.let { "%.2f В".format(it.voltage) } ?: "—"
+            latest?.let {
+                "%.2f В".format(it.voltage)
+            } ?: "—"
         )
 
         MetricCard(
             "Сила струму",
-            latest?.let { "%.2f А".format(it.current) } ?: "—"
+            latest?.let {
+                "%.2f А".format(it.current)
+            } ?: "—"
         )
+
+        Spacer(Modifier.height(20.dp))
+
+        // Блок демонстрації REST API та JSON
+        Card(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+
+            Column(
+                modifier = Modifier.padding(16.dp)
+            ) {
+
+                Text(
+                    "REST API / JSON",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                when (val state = remoteState) {
+
+                    null -> {
+                        Text("Дані ще не запитувалися.")
+                    }
+
+                    is NetworkResult.Success -> {
+                        Text("REST-запит виконано успішно.")
+
+                        Text("ID запису: ${state.data.id}")
+
+                        Text("Заголовок: ${state.data.title}")
+
+                        Text(
+                            "Отримано JSON через Retrofit та Gson. " +
+                                    "Це тестові дані, а не показники лічильника."
+                        )
+                    }
+
+                    is NetworkResult.Error -> {
+                        Text(
+                            state.message,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Button(
+                    onClick = onRefreshRemote,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Перевірити REST API")
+                }
+            }
+        }
 
         Spacer(Modifier.height(20.dp))
 
@@ -417,27 +604,39 @@ fun DashboardScreen(
         }
 
         measurements.forEach { measurement ->
+
             MeasurementItem(
                 measurement = measurement,
-                onEdit = { onEdit(measurement.id) },
-                onDelete = { onDelete(measurement) }
+                onEdit = {
+                    onEdit(measurement.id)
+                },
+                onDelete = {
+                    onDelete(measurement)
+                }
             )
         }
     }
 }
 
+// Картка показника
 @Composable
 fun MetricCard(
     title: String,
     value: String
 ) {
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
     ) {
-        Column(Modifier.padding(16.dp)) {
+
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
+
             Text(title)
+
             Text(
                 value,
                 style = MaterialTheme.typography.headlineSmall,
@@ -448,18 +647,24 @@ fun MetricCard(
     }
 }
 
+// Елемент історії вимірювань
 @Composable
 fun MeasurementItem(
     measurement: EnergyMeasurement,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
     ) {
-        Column(Modifier.padding(14.dp)) {
+
+        Column(
+            modifier = Modifier.padding(14.dp)
+        ) {
+
             Text(
                 "Вимірювання №${measurement.id}",
                 fontWeight = FontWeight.Bold
@@ -475,6 +680,7 @@ fun MeasurementItem(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+
                 TextButton(onClick = onEdit) {
                     Text("Редагувати")
                 }
@@ -490,25 +696,35 @@ fun MeasurementItem(
     }
 }
 
+// Форма додавання та редагування вимірювань
 @Composable
 fun MeasurementFormScreen(
     measurement: EnergyMeasurement?,
     onBack: () -> Unit,
     onSave: (Double, Double, Double) -> Unit
 ) {
+
     var voltage by remember(measurement?.id) {
-        mutableStateOf(measurement?.voltage?.toString() ?: "")
+        mutableStateOf(
+            measurement?.voltage?.toString() ?: ""
+        )
     }
 
     var current by remember(measurement?.id) {
-        mutableStateOf(measurement?.current?.toString() ?: "")
+        mutableStateOf(
+            measurement?.current?.toString() ?: ""
+        )
     }
 
     var hours by remember(measurement?.id) {
-        mutableStateOf(measurement?.hours?.toString() ?: "")
+        mutableStateOf(
+            measurement?.hours?.toString() ?: ""
+        )
     }
 
-    var error by remember { mutableStateOf("") }
+    var error by remember {
+        mutableStateOf("")
+    }
 
     Column(
         modifier = Modifier
@@ -516,9 +732,13 @@ fun MeasurementFormScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
+
         Text(
-            if (measurement == null) "Нове вимірювання"
-            else "Редагування вимірювання",
+            if (measurement == null)
+                "Нове вимірювання"
+            else
+                "Редагування вимірювання",
+
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )
@@ -529,7 +749,9 @@ fun MeasurementFormScreen(
             value = voltage,
             onValueChange = { voltage = it },
             label = { Text("Напруга (В)") },
-            supportingText = { Text("Допустиме значення: від 1 до 1000 В") },
+            supportingText = {
+                Text("Допустиме значення: від 1 до 1000 В")
+            },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal
             ),
@@ -540,7 +762,9 @@ fun MeasurementFormScreen(
             value = current,
             onValueChange = { current = it },
             label = { Text("Сила струму (А)") },
-            supportingText = { Text("Допустиме значення: від 0,01 до 100 А") },
+            supportingText = {
+                Text("Допустиме значення: від 0,01 до 100 А")
+            },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal
             ),
@@ -551,7 +775,9 @@ fun MeasurementFormScreen(
             value = hours,
             onValueChange = { hours = it },
             label = { Text("Тривалість (год)") },
-            supportingText = { Text("Допустиме значення: від 0,01 до 24 год") },
+            supportingText = {
+                Text("Допустиме значення: від 0,01 до 24 год")
+            },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal
             ),
@@ -570,11 +796,21 @@ fun MeasurementFormScreen(
 
         Button(
             onClick = {
-                val v = voltage.replace(',', '.').toDoubleOrNull()
-                val c = current.replace(',', '.').toDoubleOrNull()
-                val h = hours.replace(',', '.').toDoubleOrNull()
+
+                val v = voltage
+                    .replace(',', '.')
+                    .toDoubleOrNull()
+
+                val c = current
+                    .replace(',', '.')
+                    .toDoubleOrNull()
+
+                val h = hours
+                    .replace(',', '.')
+                    .toDoubleOrNull()
 
                 error = when {
+
                     v == null || v !in 1.0..1000.0 ->
                         "Введіть коректну напругу від 1 до 1000 В"
 
