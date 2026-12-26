@@ -33,6 +33,7 @@ import com.example.energymonitor.network.NetworkResult
 import com.example.energymonitor.network.RetrofitClient
 import com.example.energymonitor.network.TokenStorage
 import com.example.energymonitor.ui.EnergyFacilitiesScreen
+import com.example.energymonitor.ui.SensorMonitorScreen
 import com.example.energymonitor.ui.theme.EnergyMonitorTheme
 import com.example.energymonitor.viewmodel.EnergyViewModel
 
@@ -158,6 +159,9 @@ fun AppNavigation(viewModel: EnergyViewModel) {
                 onOpenFacilities = {
                     navController.navigate("facilities")
                 },
+                onOpenSensors = {
+                    navController.navigate("sensors")
+                },
                 onLogout = {
                     viewModel.logout()
                     navController.navigate("login") {
@@ -175,6 +179,14 @@ fun AppNavigation(viewModel: EnergyViewModel) {
                 onQueryChange = viewModel::setFacilityQuery,
                 onTypeChange = viewModel::setFacilityType,
                 onSortChange = viewModel::setFacilitySort,
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable("sensors") {
+            SensorMonitorScreen(
                 onBack = {
                     navController.popBackStack()
                 }
@@ -428,6 +440,7 @@ fun DashboardScreen(
     onEdit: (Int) -> Unit,
     onDelete: (EnergyMeasurement) -> Unit,
     onOpenFacilities: () -> Unit,
+    onOpenSensors: () -> Unit,
     onLogout: () -> Unit
 ) {
 
@@ -505,6 +518,15 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Енергетичні об’єкти: мапа, пошук і фільтри")
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Button(
+            onClick = onOpenSensors,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Моніторинг датчиків смартфона")
         }
 
         Spacer(Modifier.height(20.dp))
