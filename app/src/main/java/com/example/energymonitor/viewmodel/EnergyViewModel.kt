@@ -1,3 +1,4 @@
+
 package com.example.energymonitor.viewmodel
 
 import androidx.lifecycle.ViewModel
@@ -22,7 +23,6 @@ class EnergyViewModel(
     private val authRepository: MockAuthRepository
 ) : ViewModel() {
 
-    // Потік вимірювань із Room
     val measurements = repository.allMeasurements.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -42,12 +42,10 @@ class EnergyViewModel(
 
     val remoteState = _remoteState.asStateFlow()
 
-    // Стан пошуку, фільтрації та сортування енергетичних об'єктів
     private val facilityQuery = MutableStateFlow("")
     private val facilityType = MutableStateFlow("Усі типи")
     private val facilitySort = MutableStateFlow(FacilitySort.NAME)
 
-    // Об'єднання потоків через combine
     val facilities = combine(
         facilityQuery,
         facilityType,
@@ -110,7 +108,6 @@ class EnergyViewModel(
         )
     }
 
-    // Вихід із системи
     fun logout() {
         authRepository.logout()
         _isAuthenticated.value = false
@@ -122,7 +119,6 @@ class EnergyViewModel(
         _authError.value = null
     }
 
-    // Отримання даних через REST API
     fun refreshRemoteData() {
         viewModelScope.launch {
             _remoteState.value = null
@@ -131,7 +127,6 @@ class EnergyViewModel(
         }
     }
 
-    // Додавання вимірювання
     fun addMeasurement(
         voltage: Double,
         current: Double,
@@ -181,6 +176,29 @@ class EnergyViewModel(
     ) {
         viewModelScope.launch {
             repository.delete(measurement)
+        }
+    }
+
+    // Імпорт одного вимірювання з CSV або JSON.
+    // id = 0 дає Room змогу створити новий ідентифікатор.
+    fun importMeasurement(measurement: EnergyMeasurement) {
+        viewModelScope.launch {
+            repository.insert(
+                measurement.copy(id = 0)
+            )
+        }
+    }
+
+    // Імпорт списку вимірювань.
+    fun importMeasurements(
+        importedMeasurements: List<EnergyMeasurement>
+    ) {
+        viewModelScope.launch {
+            importedMeasurements.forEach { measurement ->
+                repository.insert(
+                    measurement.copy(id = 0)
+                )
+            }
         }
     }
 }

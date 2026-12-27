@@ -32,7 +32,9 @@ import com.example.energymonitor.network.MockAuthRepository
 import com.example.energymonitor.network.NetworkResult
 import com.example.energymonitor.network.RetrofitClient
 import com.example.energymonitor.network.TokenStorage
+import com.example.energymonitor.ui.DataToolsScreen
 import com.example.energymonitor.ui.EnergyFacilitiesScreen
+import com.example.energymonitor.ui.ProjectToolsScreen
 import com.example.energymonitor.ui.SensorMonitorScreen
 import com.example.energymonitor.ui.theme.EnergyMonitorTheme
 import com.example.energymonitor.viewmodel.EnergyViewModel
@@ -162,6 +164,12 @@ fun AppNavigation(viewModel: EnergyViewModel) {
                 onOpenSensors = {
                     navController.navigate("sensors")
                 },
+                onOpenDataTools = {
+                    navController.navigate("dataTools")
+                },
+                onOpenProjectTools = {
+                    navController.navigate("projectTools")
+                },
                 onLogout = {
                     viewModel.logout()
                     navController.navigate("login") {
@@ -187,6 +195,27 @@ fun AppNavigation(viewModel: EnergyViewModel) {
 
         composable("sensors") {
             SensorMonitorScreen(
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable("dataTools") {
+            DataToolsScreen(
+                measurements = measurements,
+                onImport = { importedMeasurements ->
+                    viewModel.importMeasurements(importedMeasurements)
+                },
+                onBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable("projectTools") {
+            ProjectToolsScreen(
+                measurements = measurements,
                 onBack = {
                     navController.popBackStack()
                 }
@@ -441,6 +470,8 @@ fun DashboardScreen(
     onDelete: (EnergyMeasurement) -> Unit,
     onOpenFacilities: () -> Unit,
     onOpenSensors: () -> Unit,
+    onOpenDataTools: () -> Unit,
+    onOpenProjectTools: () -> Unit,
     onLogout: () -> Unit
 ) {
 
@@ -527,6 +558,24 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Моніторинг датчиків смартфона")
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Button(
+            onClick = onOpenDataTools,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Імпорт та експорт CSV / JSON")
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Button(
+            onClick = onOpenProjectTools,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Звіти PDF, вкладення та ресурси пристрою")
         }
 
         Spacer(Modifier.height(20.dp))
